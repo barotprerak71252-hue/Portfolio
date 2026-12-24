@@ -7,7 +7,8 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
-const nodemailer = require('nodemailer');
+const { Resend } = require('resend');
+// const nodemailer = require('nodemailer');
 
 const {
   MONGODB_URI,
@@ -68,13 +69,17 @@ app.set('trust proxy', 1);
 app.use('/api/analytics', analyticsRoutes);
 app.use(express.json({ limit: '20kb' }));
 
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: process.env.SMTP_EMAIL,
-    pass: process.env.SMTP_APP_PASSWORD
-  }
-});
+
+const resend = new Resend(process.env.RESEND_API_KEY);
+
+
+// const transporter = nodemailer.createTransport({
+//   service: 'gmail',
+//   auth: {
+//     user: process.env.SMTP_EMAIL,
+//     pass: process.env.SMTP_APP_PASSWORD
+//   }
+// });
 
 // Helpers
 const s = (value, maxLength) =>
@@ -216,20 +221,39 @@ app.post('/api/messages',
       });
     }
 
-    // Send notification to your Gmail inbox.
-    await transporter.sendMail({
-      from: process.env.SMTP_EMAIL,
-      to: process.env.CONTACT_RECEIVER,
-      replyTo: email,
-      subject: `New Portfolio Message from ${name}`,
-      text: `New message received from your portfolio.
+  const { data, error } = await resend.emails.send({
+  from: 'Portfolio <onboarding@resend.dev>',
+  to: [process.env.CONTACT_RECEIVER],
+  replyTo: email,
+  subject: `New Portfolio Message from ${name}`,
+  text: `New message received from your portfolio.
 
 Name: ${name}
 Email: ${email}
 
 Message:
 ${message}`
-    });
+});
+
+if (error) {
+  console.error('Resend email error:', error);
+  throw new Error(error.message);
+}
+    
+    // Send notification to your Gmail inbox.
+//     await transporter.sendMail({
+//       from: process.env.SMTP_EMAIL,
+//       to: process.env.CONTACT_RECEIVER,
+//       replyTo: email,
+//       subject: `New Portfolio Message from ${name}`,
+//       text: `New message received from your portfolio.
+
+// Name: ${name}
+// Email: ${email}
+
+// Message:
+// ${message}`
+//     });
 
     // Save message in the existing MongoDB database.
     await Message.create({ name, email, message });
