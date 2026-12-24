@@ -7,6 +7,7 @@ const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const path = require('path');
+const nodemailer = require('nodemailer');
 
 const {
   MONGODB_URI,
@@ -66,6 +67,14 @@ const app = express();
 app.set('trust proxy', 1);
 app.use('/api/analytics', analyticsRoutes);
 app.use(express.json({ limit: '20kb' }));
+
+const transporter = nodemailer.createTransport({
+  service: 'gmail',
+  auth: {
+    user: process.env.SMTP_EMAIL,
+    pass: process.env.SMTP_APP_PASSWORD
+  }
+});
 
 // Helpers
 const s = (value, maxLength) =>
@@ -159,34 +168,73 @@ app.get(
 
 // Visitors must sign in before sending a message.
 // Name and email come from the verified account, not the request body.
-app.post(
-  '/api/messages',
-  rateLimit({
-    windowMs: 60 * 60 * 1000,
-    limit: 5,
-    message: { error: 'Too many messages. Try again later.' }
-  }),
-  requireUser,
-  wrap(async (req, res) => {
-    const message = s(req.body?.message, 3000);
+// app.post(
+//   '/api/messages',
+//   rateLimit({
+//     windowMs: 60 * 60 * 1000,
+//     limit: 5,
+//     message: { error: 'Too many messages. Try again later.' }
+//   }),
+//   requireUser,
+//   wrap(async (req, res) => {
+//     const message = s(req.body?.message, 3000);
 
-    if (!message) {
-      return res.status(400).json({
-        error: 'A message is required.'
+//     if (!message) {
+//       return res.status(400).json({
+//         error: 'A message is required.'
+//       });
+//     }
+
+//     const savedMessage = await Message.create({
+//       user: req.user._id,
+//       name: req.user.name,
+//       email: req.user.email,
+//       message
+//     });
+
+//     res.status(201).json({
+//       ok: true,
+//       id: savedMessage._id
+//     });
+//   })
+// );
+
+app.post('/api/messages',
+  rateLimit({
+    windowMs: 3600e3,
+    limit: 5,
+    message: { error: 'Too many messages — try again later' }
+  }),
+  wrap(async (q, r) => {
+    const name = s(q.body.name, 100);
+    const email = s(q.body.email, 200);
+    const message = s(q.body.message, 3000);
+
+    if (!name || !message || !/^\S+@\S+\.\S+$/.test(email)) {
+      return r.status(400).json({
+        error: 'Name, a valid email and a message are required'
       });
     }
 
-    const savedMessage = await Message.create({
-      user: req.user._id,
-      name: req.user.name,
-      email: req.user.email,
-      message
+    // Send notification to your Gmail inbox.
+    await transporter.sendMail({
+      from: process.env.SMTP_EMAIL,
+      to: process.env.CONTACT_RECEIVER,
+      replyTo: email,
+      subject: `New Portfolio Message from ${name}`,
+      text: `New message received from your portfolio.
+
+Name: ${name}
+Email: ${email}
+
+Message:
+${message}`
     });
 
-    res.status(201).json({
-      ok: true,
-      id: savedMessage._id
-    });
+    // Save message in the existing MongoDB database.
+    await Message.create({ name, email, message });
+
+    r.status(201).json({ ok: true });
   })
 );
 
